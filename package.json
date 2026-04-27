@@ -1,15 +1,24 @@
 {
   "name": "copilot-agent-viz",
   "displayName": "Copilot Agent Flow Visualizer",
-  "description": "Visualize GitHub Copilot coding agent orchestration in real-time",
+  "description": "Visualize GitHub Copilot coding agent orchestration — every tool call, subagent, file operation, and MCP event in real-time",
   "version": "0.1.0",
   "publisher": "ilyas-it83",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ilyas-it83/copilot-agent-viz"
+  },
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#1e1e1e",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.117.0"
   },
   "categories": ["Visualization", "Other"],
-  "keywords": ["copilot", "agent", "visualization", "flow"],
+  "keywords": ["copilot", "agent", "visualization", "flow", "tool-calls", "mcp", "subagent"],
   "activationEvents": ["onStartupFinished"],
   "main": "./out/extension.js",
   "contributes": {

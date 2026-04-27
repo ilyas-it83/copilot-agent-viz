@@ -1,68 +1,80 @@
 # Copilot Agent Flow Visualizer
 
-A VS Code extension that visualizes GitHub Copilot coding agent orchestration in real-time.
+> See everything your Copilot coding agent does — every tool call, every subagent, every file operation — in real-time.
 
-## What It Does
+![VS Code](https://img.shields.io/badge/VS_Code-1.117+-blue) ![License](https://img.shields.io/badge/License-MIT-green)
 
-Monitors Copilot Chat log files and displays:
+## Features
 
-- **Agent Timeline** — TreeView showing each conversation session with agent turns, subagent spawns, and tool events
-- **Session Stats** — Live counts of sessions, agent turns, subagent calls, models used, errors
-- **Flow Panel** — Visual WebView with a timeline of agent orchestration, color-coded bars showing latency per turn
+### 📊 Overview Dashboard
+- **Tool Usage by Category** — bar chart showing File Ops, Search, Terminal, Browser, Agents, Planning, IDE, and MCP/Unknown tools
+- **Top 10 Tools** — ranked by usage count across all sessions
+- **Models Used** — all LLM models the agent routed to
+
+### 🤖 Agent Sessions
+- Timeline view with color-coded latency bars per agent turn
+- Subagent spawns, tool loop stops, MCP events
+- **Tool call chips** showing success/fail status and duration
+- **Transcript turns** with user message preview
+
+### 🔧 Tool Transcripts
+- Per-turn tool breakdown from Copilot's structured transcript JSONL files
+- 26+ tools tracked: `read_file`, `apply_patch`, `grep_search`, `run_in_terminal`, `execution_subagent`, and more
+- Privacy-first: arguments truncated, content redacted
+
+### 📋 Sidebar Views
+- **Agent Timeline** — collapsible sessions → events tree
+- **Tool Usage** — tools grouped by category with counts
+- **Session Stats** — live counters for turns, tools, errors, models
 
 ## Data Sources
 
-The extension reads Copilot Chat log files from VS Code's logs directory:
+The extension reads from **two** Copilot data sources:
 
-| Platform | Path |
-|----------|------|
-| macOS | `~/Library/Application Support/Code/logs/<date>/window*/exthost/GitHub.copilot-chat/` |
-| Linux | `~/.config/Code/logs/<date>/window*/exthost/GitHub.copilot-chat/` |
-| Windows | `%APPDATA%/Code/logs/<date>/window*/exthost/GitHub.copilot-chat/` |
+| Source | What it captures |
+|--------|-----------------|
+| **Copilot Chat `.log`** | Agent requests (ccreq), model routing, latency, subagent calls, MCP events, tool errors |
+| **Transcript `.jsonl`** | Every tool call with name, arguments, success/fail, duration, user messages |
 
-It parses structured log entries like:
-```
-ccreq:9b2ba688 | success | gpt-5.4 -> gpt-5.4-2026-03-05 | 11176ms | [panel/editAgent]
-ccreq:343b3810 | success | gpt-5.4 -> gpt-5.4-2026-03-05 | 4280ms | [executionSubagentTool]
-[ToolCallingLoop] Stop hook result: shouldContinue=false
-```
+| Platform | Log Path |
+|----------|----------|
+| macOS | `~/Library/Application Support/Code/logs/` |
+| Linux | `~/.config/Code/logs/` |
+| Windows | `%APPDATA%/Code/logs/` |
+
+Transcripts are in `workspaceStorage/*/GitHub.copilot-chat/transcripts/`.
 
 ## Usage
 
-1. Open VS Code with this extension installed
-2. Use Copilot in agent/edit mode to generate activity
-3. Click the **Agent Flow** icon in the Activity Bar (sidebar)
-4. Or run `Copilot Agent Viz: Show Agent Flow` from the Command Palette (`Cmd+Shift+P`)
+1. Install the extension
+2. Use Copilot in **agent/edit mode** to generate activity
+3. Click the **Agent Flow** icon in the Activity Bar
+4. Or run `Copilot Agent Viz: Show Agent Flow` from the Command Palette
 
-The extension auto-refreshes when new log data appears via FileSystemWatcher.
+The extension auto-refreshes via FileSystemWatcher when new data appears.
+
+## Tool Categories
+
+| Category | Icon | Tools |
+|----------|------|-------|
+| File Operations | 📁 | read_file, create_file, apply_patch, replace_string_in_file, list_dir, get_changed_files |
+| Code Search | 🔍 | grep_search, file_search, tool_search |
+| Terminal | 💻 | run_in_terminal |
+| Browser | 🌐 | open_browser_page, click_element, type_in_page, read_page, navigate_page, fetch_webpage, etc. |
+| Agents & Subagents | 🔀 | execution_subagent |
+| Planning | 📋 | task_complete, manage_todo_list |
+| IDE & Diagnostics | 💡 | get_errors, memory, vscode_askQuestions |
+| Other / MCP | 🔌 | Any unrecognized tools (auto-detected) |
+
+New tools (including MCP server tools) are automatically categorized as "Other / MCP" and appear in the dashboard.
 
 ## Development
 
 ```bash
-# Install dependencies
 npm install
-
-# Compile
 npm run compile
-
-# Watch mode
-npm run watch
-
-# Press F5 in VS Code to launch Extension Development Host
+# Press F5 to launch Extension Development Host
 ```
-
-## Event Types Tracked
-
-| Event | Source | Description |
-|-------|--------|-------------|
-| 🤖 Agent Turn | `panel/editAgent` | Main Copilot agent reasoning turn |
-| 🔀 Subagent | `executionSubagentTool` | Spawned sub-agent execution |
-| 🔗 LM Wrapper | `copilotLanguageModelWrapper` | Language model API call |
-| 📝 Title | `title` | Conversation title generation |
-| 💬 Progress | `progressMessages` | Progress message generation |
-| ⏹️ Tool Loop Stop | `ToolCallingLoop` | Agent stopped calling tools |
-| ❌ Tool Error | Error log | Tool execution failure |
-| 🔌 MCP Started | `CopilotCLI` | MCP server initialization |
 
 ## License
 

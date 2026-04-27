@@ -1,5 +1,6 @@
-// A `.vscodeignore` file for the extension package
 node_modules/
 src/
 tsconfig.json
 .gitignore
+.vscode/
+*.ts
