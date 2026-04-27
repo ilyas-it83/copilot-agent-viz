@@ -1,0 +1,62 @@
+{
+  "name": "copilot-agent-viz",
+  "displayName": "Copilot Agent Flow Visualizer",
+  "description": "Visualize GitHub Copilot coding agent orchestration in real-time",
+  "version": "0.1.0",
+  "publisher": "ilyas-it83",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.117.0"
+  },
+  "categories": ["Visualization", "Other"],
+  "keywords": ["copilot", "agent", "visualization", "flow"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "copilotAgentViz.showFlow",
+        "title": "Copilot Agent Viz: Show Agent Flow",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "copilotAgentViz.refresh",
+        "title": "Copilot Agent Viz: Refresh",
+        "icon": "$(refresh)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "copilot-agent-viz",
+          "title": "Agent Flow",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "copilot-agent-viz": [
+        {
+          "id": "agentTimeline",
+          "name": "Agent Timeline"
+        },
+        {
+          "id": "agentStats",
+          "name": "Session Stats"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.117.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.8.0"
+  }
+}
