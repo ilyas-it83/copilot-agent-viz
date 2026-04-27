@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { AgentSession, AgentEvent, MetaEvent } from "./types";
+import { AgentSession, AgentEvent, MetaEvent, TranscriptSession, ToolCategory, TOOL_CATEGORY_META } from "./types";
 import { computeStats } from "./sessionBuilder";
 
 type TimelineItem = {
@@ -21,7 +21,6 @@ export class AgentTimelineProvider
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
   update(sessions: AgentSession[], meta: MetaEvent[]): void {
-    // Show most recent sessions first
     this.sessions = [...sessions].reverse();
     this.meta = meta;
     this._onDidChangeTreeData.fire();
@@ -42,7 +41,6 @@ export class AgentTimelineProvider
       return this.sessions.map((s) => ({ session: s }));
     }
 
-    // Children of a session: its agent events + relevant meta events
     const children: TimelineItem[] = [];
 
     for (const e of element.session.events) {
@@ -52,7 +50,6 @@ export class AgentTimelineProvider
       children.push({ session: element.session, meta: m });
     }
 
-    // Sort by timestamp
     children.sort((a, b) => {
       const ta = a.event?.timestamp || a.meta?.timestamp || new Date(0);
       const tb = b.event?.timestamp || b.meta?.timestamp || new Date(0);
@@ -72,7 +69,11 @@ export class AgentTimelineProvider
     const time = this.formatTime(session.startTime);
     const duration = (session.totalLatencyMs / 1000).toFixed(1);
 
-    const label = `${time} — ${agentTurns} turns, ${subagentCalls} subagents (${duration}s)`;
+    // Add tool call count from transcript if available
+    const toolCount = session.transcript?.allToolCalls.length ?? 0;
+    const toolSuffix = toolCount > 0 ? `, ${toolCount} tools` : "";
+
+    const label = `${time} — ${agentTurns} turns, ${subagentCalls} subagents${toolSuffix} (${duration}s)`;
 
     const item = new vscode.TreeItem(
       label,
@@ -81,16 +82,33 @@ export class AgentTimelineProvider
 
     item.iconPath = new vscode.ThemeIcon("pulse");
     item.description = session.models.join(", ");
+
+    const toolBreakdown = session.transcript
+      ? this.getToolBreakdown(session.transcript)
+      : "";
+
     item.tooltip = new vscode.MarkdownString(
       `**Session ${session.id}**\n\n` +
         `- Start: ${session.startTime.toLocaleString()}\n` +
         `- End: ${session.endTime.toLocaleString()}\n` +
         `- Events: ${session.events.length}\n` +
         `- Models: ${session.models.join(", ")}\n` +
-        `- Total latency: ${duration}s`
+        `- Total latency: ${duration}s\n` +
+        (toolCount > 0 ? `- Tool calls: ${toolCount}\n${toolBreakdown}` : "")
     );
 
     return item;
+  }
+
+  private getToolBreakdown(transcript: TranscriptSession): string {
+    const cats = new Map<ToolCategory, number>();
+    for (const tc of transcript.allToolCalls) {
+      cats.set(tc.category, (cats.get(tc.category) ?? 0) + 1);
+    }
+    return Array.from(cats.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, count]) => `  - ${TOOL_CATEGORY_META[cat]?.label ?? cat}: ${count}`)
+      .join("\n");
   }
 
   private eventToTreeItem(event: AgentEvent): vscode.TreeItem {
@@ -144,21 +162,11 @@ export class AgentTimelineProvider
   }
 
   private getEventIcon(event: AgentEvent): string {
-    if (event.status === "error") {
-      return "error";
-    }
-    if (event.status === "cancelled") {
-      return "circle-slash";
-    }
-    if (event.source === "panel/editAgent") {
-      return "robot";
-    }
-    if (event.source === "executionSubagentTool") {
-      return "git-merge";
-    }
-    if (event.source === "copilotLanguageModelWrapper") {
-      return "symbol-method";
-    }
+    if (event.status === "error") return "error";
+    if (event.status === "cancelled") return "circle-slash";
+    if (event.source === "panel/editAgent") return "robot";
+    if (event.source === "executionSubagentTool") return "git-merge";
+    if (event.source === "copilotLanguageModelWrapper") return "symbol-method";
     return "circle-outline";
   }
 
@@ -198,6 +206,89 @@ export class AgentTimelineProvider
   }
 }
 
+/* ── Tool Usage tree view ── */
+
+type ToolUsageItem =
+  | { kind: "category"; category: ToolCategory; count: number }
+  | { kind: "tool"; name: string; count: number; category: ToolCategory };
+
+/** TreeView provider showing tool usage grouped by category. */
+export class ToolUsageProvider
+  implements vscode.TreeDataProvider<ToolUsageItem>
+{
+  private categories = new Map<ToolCategory, Map<string, number>>();
+
+  private _onDidChangeTreeData = new vscode.EventEmitter<void>();
+  readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
+
+  update(transcripts: TranscriptSession[]): void {
+    this.categories.clear();
+
+    for (const t of transcripts) {
+      for (const tc of t.allToolCalls) {
+        if (!this.categories.has(tc.category)) {
+          this.categories.set(tc.category, new Map());
+        }
+        const tools = this.categories.get(tc.category)!;
+        tools.set(tc.toolName, (tools.get(tc.toolName) ?? 0) + 1);
+      }
+    }
+
+    this._onDidChangeTreeData.fire();
+  }
+
+  getTreeItem(element: ToolUsageItem): vscode.TreeItem {
+    if (element.kind === "category") {
+      const meta = TOOL_CATEGORY_META[element.category];
+      const item = new vscode.TreeItem(
+        `${meta?.label ?? element.category} (${element.count})`,
+        vscode.TreeItemCollapsibleState.Collapsed
+      );
+      item.iconPath = new vscode.ThemeIcon(meta?.icon ?? "extensions");
+      return item;
+    }
+
+    const item = new vscode.TreeItem(
+      element.name,
+      vscode.TreeItemCollapsibleState.None
+    );
+    item.description = `×${element.count}`;
+    item.iconPath = new vscode.ThemeIcon(
+      TOOL_CATEGORY_META[element.category]?.icon ?? "circle-outline"
+    );
+    return item;
+  }
+
+  getChildren(element?: ToolUsageItem): ToolUsageItem[] {
+    if (!element) {
+      // Top-level: categories sorted by count
+      const cats: ToolUsageItem[] = [];
+      for (const [cat, tools] of this.categories) {
+        const count = Array.from(tools.values()).reduce((a, b) => a + b, 0);
+        cats.push({ kind: "category", category: cat, count });
+      }
+      return cats.sort((a, b) => b.count - a.count);
+    }
+
+    if (element.kind === "category") {
+      const tools = this.categories.get(element.category);
+      if (!tools) return [];
+      return Array.from(tools.entries())
+        .map(([name, count]) => ({
+          kind: "tool" as const,
+          name,
+          count,
+          category: element.category,
+        }))
+        .sort((a, b) => b.count - a.count);
+    }
+
+    return [];
+  }
+}
+
+/* ── Stats tree view (enhanced) ── */
+
 /** TreeView provider for the Session Stats sidebar. */
 export class AgentStatsProvider
   implements vscode.TreeDataProvider<{ label: string; value: string }>
@@ -207,8 +298,12 @@ export class AgentStatsProvider
   private _onDidChangeTreeData = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
 
-  update(sessions: AgentSession[], meta: MetaEvent[]): void {
-    const s = computeStats(sessions, meta);
+  update(
+    sessions: AgentSession[],
+    meta: MetaEvent[],
+    transcripts: TranscriptSession[] = []
+  ): void {
+    const s = computeStats(sessions, meta, transcripts);
     this.stats = [
       { label: "Sessions", value: `${s.totalSessions}` },
       { label: "Agent Turns", value: `${s.totalAgentTurns}` },
@@ -217,12 +312,28 @@ export class AgentStatsProvider
         label: "Total Latency",
         value: `${(s.totalLatencyMs / 1000).toFixed(1)}s`,
       },
-      { label: "Models", value: s.modelsUsed.join(", ") },
+      { label: "Models", value: s.modelsUsed.join(", ") || "—" },
+      { label: "─── Tool Breakdown ───", value: "" },
+      { label: "Total Tool Calls", value: `${s.totalToolCalls}` },
+      { label: "File Operations", value: `${s.fileOpsCount}` },
+      { label: "Browser Actions", value: `${s.browserOpsCount}` },
+      { label: "Subagent Spawns", value: `${s.subagentSpawns}` },
+      { label: "MCP / Unknown Tools", value: `${s.unknownToolCount}` },
+      { label: "─── Health ───", value: "" },
       { label: "Errors", value: `${s.errorCount}` },
       { label: "Cancelled", value: `${s.cancelledCount}` },
       { label: "Tool Loop Stops", value: `${s.toolLoopStops}` },
       { label: "Tool Errors", value: `${s.toolErrors}` },
     ];
+
+    // Add top tools
+    if (s.topTools.length > 0) {
+      this.stats.push({ label: "─── Top Tools ───", value: "" });
+      for (const t of s.topTools.slice(0, 5)) {
+        this.stats.push({ label: `  ${t.name}`, value: `×${t.count}` });
+      }
+    }
+
     this._onDidChangeTreeData.fire();
   }
 

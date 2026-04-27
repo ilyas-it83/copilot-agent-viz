@@ -1,4 +1,4 @@
-import { AgentEvent, MetaEvent, AgentSession } from "./types";
+import { AgentEvent, MetaEvent, AgentSession, TranscriptSession, ToolCall, ToolCategory, ToolCategoryStats, TOOL_CATEGORY_META } from "./types";
 
 /** Gap in milliseconds to split separate conversation turns into sessions. */
 const SESSION_GAP_MS = 30_000;
@@ -9,7 +9,8 @@ const SESSION_GAP_MS = 30_000;
  */
 export function buildSessions(
   agents: AgentEvent[],
-  meta: MetaEvent[]
+  meta: MetaEvent[],
+  transcripts: TranscriptSession[] = []
 ): AgentSession[] {
   if (agents.length === 0) {
     return [];
@@ -29,14 +30,14 @@ export function buildSessions(
       sorted[i - 1].latencyMs;
 
     if (gap > SESSION_GAP_MS) {
-      sessions.push(createSession(current, meta, sessions.length));
+      sessions.push(createSession(current, meta, sessions.length, transcripts));
       current = [];
     }
     current.push(sorted[i]);
   }
 
   if (current.length > 0) {
-    sessions.push(createSession(current, meta, sessions.length));
+    sessions.push(createSession(current, meta, sessions.length, transcripts));
   }
 
   return sessions;
@@ -45,7 +46,8 @@ export function buildSessions(
 function createSession(
   events: AgentEvent[],
   allMeta: MetaEvent[],
-  index: number
+  index: number,
+  transcripts: TranscriptSession[]
 ): AgentSession {
   const start = events[0].timestamp;
   const lastEvt = events[events.length - 1];
@@ -59,6 +61,15 @@ function createSession(
   const totalLatency = events.reduce((sum, e) => sum + e.latencyMs, 0);
   const models = [...new Set(events.map((e) => e.model))];
 
+  // Try to find a matching transcript session by time overlap
+  const startMs = start.getTime();
+  const endMs = end.getTime();
+  const matchedTranscript = transcripts.find((t) => {
+    if (t.startTime === 0 || t.endTime === 0) return false;
+    // Overlap check with 5s tolerance
+    return t.startTime <= endMs + 5000 && t.endTime >= startMs - 5000;
+  }) ?? null;
+
   return {
     id: `session-${index}`,
     startTime: start,
@@ -67,6 +78,7 @@ function createSession(
     metaEvents: sessionMeta,
     totalLatencyMs: totalLatency,
     models,
+    transcript: matchedTranscript,
   };
 }
 
@@ -81,11 +93,21 @@ export interface SessionStats {
   cancelledCount: number;
   toolLoopStops: number;
   toolErrors: number;
+  // Transcript-derived stats
+  totalToolCalls: number;
+  totalTranscriptTurns: number;
+  toolCategories: ToolCategoryStats[];
+  topTools: { name: string; count: number }[];
+  fileOpsCount: number;
+  browserOpsCount: number;
+  subagentSpawns: number;
+  unknownToolCount: number;
 }
 
 export function computeStats(
   sessions: AgentSession[],
-  meta: MetaEvent[]
+  meta: MetaEvent[],
+  transcripts: TranscriptSession[] = []
 ): SessionStats {
   let totalAgentTurns = 0;
   let totalSubagentCalls = 0;
@@ -117,6 +139,59 @@ export function computeStats(
   ).length;
   const toolErrors = meta.filter((m) => m.kind === "tool_error").length;
 
+  // Aggregate tool calls from all transcripts
+  const allToolCalls: ToolCall[] = [];
+  let totalTranscriptTurns = 0;
+  for (const t of transcripts) {
+    allToolCalls.push(...t.allToolCalls);
+    totalTranscriptTurns += t.turns.length;
+  }
+
+  // Build category stats
+  const catMap = new Map<ToolCategory, Map<string, number>>();
+  for (const tc of allToolCalls) {
+    if (!catMap.has(tc.category)) {
+      catMap.set(tc.category, new Map());
+    }
+    const tools = catMap.get(tc.category)!;
+    tools.set(tc.toolName, (tools.get(tc.toolName) ?? 0) + 1);
+  }
+
+  const toolCategories: ToolCategoryStats[] = [];
+  for (const [cat, tools] of catMap) {
+    const count = Array.from(tools.values()).reduce((a, b) => a + b, 0);
+    toolCategories.push({
+      category: cat,
+      label: TOOL_CATEGORY_META[cat]?.label ?? cat,
+      count,
+      tools,
+    });
+  }
+  toolCategories.sort((a, b) => b.count - a.count);
+
+  // Top tools overall
+  const toolCounts = new Map<string, number>();
+  for (const tc of allToolCalls) {
+    toolCounts.set(tc.toolName, (toolCounts.get(tc.toolName) ?? 0) + 1);
+  }
+  const topTools = Array.from(toolCounts.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 10);
+
+  const fileOpsCount = catMap.get("file_ops")
+    ? Array.from(catMap.get("file_ops")!.values()).reduce((a, b) => a + b, 0)
+    : 0;
+  const browserOpsCount = catMap.get("browser")
+    ? Array.from(catMap.get("browser")!.values()).reduce((a, b) => a + b, 0)
+    : 0;
+  const subagentSpawns = allToolCalls.filter(
+    (tc) => tc.toolName === "execution_subagent"
+  ).length;
+  const unknownToolCount = catMap.get("unknown")
+    ? Array.from(catMap.get("unknown")!.values()).reduce((a, b) => a + b, 0)
+    : 0;
+
   return {
     totalSessions: sessions.length,
     totalAgentTurns,
@@ -127,5 +202,13 @@ export function computeStats(
     cancelledCount,
     toolLoopStops,
     toolErrors,
+    totalToolCalls: allToolCalls.length,
+    totalTranscriptTurns,
+    toolCategories,
+    topTools,
+    fileOpsCount,
+    browserOpsCount,
+    subagentSpawns,
+    unknownToolCount,
   };
 }

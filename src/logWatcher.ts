@@ -3,8 +3,8 @@ import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
 import { parseLog } from "./logParser";
-import { buildSessions, computeStats } from "./sessionBuilder";
-import { AgentEvent, MetaEvent, AgentSession } from "./types";
+import { buildSessions } from "./sessionBuilder";
+import { AgentEvent, MetaEvent, AgentSession, TranscriptSession } from "./types";
 
 /**
  * Discovers and watches Copilot Chat log files.
@@ -25,9 +25,15 @@ export class LogWatcher implements vscode.Disposable {
   /** All parsed data across all log files */
   private allAgents: AgentEvent[] = [];
   private allMeta: MetaEvent[] = [];
+  /** Transcript sessions injected from TranscriptWatcher for merged session building */
+  private transcripts: TranscriptSession[] = [];
 
   constructor() {
     this.disposables.push(this._onDidUpdate);
+  }
+
+  setTranscripts(transcripts: TranscriptSession[]): void {
+    this.transcripts = transcripts;
   }
 
   async start(): Promise<void> {
@@ -185,7 +191,7 @@ export class LogWatcher implements vscode.Disposable {
   }
 
   private emitUpdate(): void {
-    const sessions = buildSessions(this.allAgents, this.allMeta);
+    const sessions = buildSessions(this.allAgents, this.allMeta, this.transcripts);
     this._onDidUpdate.fire({
       sessions,
       agents: this.allAgents,
